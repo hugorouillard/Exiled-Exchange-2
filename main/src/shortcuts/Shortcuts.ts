@@ -218,7 +218,13 @@ export class Shortcuts {
                     focusOverlay: Boolean(action.focusOverlay),
                   },
                 });
-                if (action.focusOverlay && this.overlay.wasUsedRecently) {
+                // On XWayland, activating on mouse entry can leave pointer
+                // events in the game. Focus early without locking the check.
+                const focusOnOpen =
+                  action.focusOverlay ||
+                  (process.platform === "linux" &&
+                    action.target === "price-check");
+                if (focusOnOpen && this.overlay.wasUsedRecently) {
                   this.overlay.assertOverlayActive();
                 }
               })
