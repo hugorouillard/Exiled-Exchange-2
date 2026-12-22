@@ -8,6 +8,8 @@ export class WidgetAreaTracker {
   private from!: Point;
   private area!: Rectangle;
   private closeThreshold!: number;
+  private earlyFocus?: "approaching" | "inside";
+
   constructor(
     private server: ServerEvents,
     private overlay: OverlayWindow,
@@ -58,6 +60,10 @@ export class WidgetAreaTracker {
       }
 
       this.removeListeners();
+      this.earlyFocus =
+        process.platform === "linux" && this.overlay.isInteractable
+          ? "approaching"
+          : undefined;
       uIOhook.addListener("mousemove", this.handleMouseMove);
       uIOhook.addListener("mousedown", this.handleMouseDown);
     });
@@ -68,29 +74,53 @@ export class WidgetAreaTracker {
     uIOhook.removeListener("mousedown", this.handleMouseDown);
   }
 
+  private beyondCloseThreshold(point: Point) {
+    const distance = Math.hypot(point.x - this.from.x, point.y - this.from.y);
+    return distance > this.closeThreshold;
+  }
+
+  private returnToGame() {
+    this.removeListeners();
+    this.overlay.assertGameActive();
+  }
+
   private readonly handleMouseMove = (e: UiohookMouseEvent) => {
     const modifier = e.ctrlKey ? "Ctrl" : e.altKey ? "Alt" : undefined;
-    if (!this.overlay.isInteractable && modifier !== this.holdKey) {
-      const distance = Math.hypot(e.x - this.from.x, e.y - this.from.y);
-      if (distance > this.closeThreshold) {
+    const inside = isPointInsideRect(e, this.area);
+
+    if (this.earlyFocus) {
+      // Focus no longer implies that the cursor has entered the popup.
+      if (!this.overlay.isInteractable) {
+        this.removeListeners();
+      } else if (inside) {
+        this.earlyFocus = "inside";
+      } else if (
+        this.earlyFocus === "inside" ||
+        (modifier !== this.holdKey && this.beyondCloseThreshold(e))
+      ) {
+        this.returnToGame();
+      }
+    } else if (!this.overlay.isInteractable && modifier !== this.holdKey) {
+      if (this.beyondCloseThreshold(e)) {
         this.server.sendEventTo("broadcast", {
           name: "MAIN->OVERLAY::hide-exclusive-widget",
           payload: undefined,
         });
         this.removeListeners();
       }
-    } else if (isPointInsideRect(e, this.area)) {
+    } else if (inside) {
       this.overlay.assertOverlayActive();
     } else if (this.overlay.isInteractable) {
-      this.removeListeners();
-      this.overlay.assertGameActive();
+      this.returnToGame();
     }
   };
 
   private readonly handleMouseDown = (e: UiohookMouseEvent) => {
     if (isPointInsideRect(e, this.area)) {
       this.removeListeners();
-      this.overlay.assertOverlayActive();
+      if (!this.earlyFocus) this.overlay.assertOverlayActive();
+    } else if (this.earlyFocus) {
+      this.returnToGame();
     }
   };
 }
